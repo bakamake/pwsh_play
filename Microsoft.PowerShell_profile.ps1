@@ -1,9 +1,7 @@
-#. $env:PWSH_PLAY/get-Speak.ps1
-#. $env:PWSH_PLAY/get-function.ps1
-#. $env:PWSH_PLAY/Get-ChildNamespace.ps1
+. $env:PWSH_PLAY/get-function.ps1
 . $env:PWSH_PLAY/run-gui.ps1
-#. $env:PWSH_PLAY/easyerror.ps1
-#. $env:PWSH_PLAY/bash-env.ps1
+. $env:PWSH_PLAY/bash-env.ps1
+. $env:PWSH_PLAY/easyerror.ps1
 Remove-PSReadLineKeyHandler -Chord Escape
 # 使用 VS Code PowerShell Light+ 语法高亮配色，浅色主题适用
 Set-PSReadLineOption -EditMode "Windows" -ContinuationPrompt '' -Colors  @{
@@ -36,12 +34,6 @@ function prompt {
 Set-PSReadLineOption -PromptText '$ '
 
 
-# 加载~/.config/environment.d/*.conf的环境变量
-$generator = '/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator'
-foreach ($line in (& $generator)) {
-    $name, $value = $line.Split('=', 2)
-    [Environment]::SetEnvironmentVariable($name, $value)
-}
 #加载unix 的/bin 和/usr/bin 下命令补全的db
 if(-not (Get-Module -ListAvailable Microsoft.PowerShell.UnixTabCompletion)){Install-PSResource Microsoft.PowerShell.UnixTabCompletion -Scope CurrentUser -AcceptLicense}
 Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {
