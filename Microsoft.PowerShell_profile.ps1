@@ -1,367 +1,245 @@
-$env:EDITOR = "micro"
-# # 禁用终端的 bracketed paste 模式，ghostty terminal 对这个功能没有兼容标准
-# printf '\e[?2004l'
-
-
+#. $env:PWSH_PLAY/get-Speak.ps1
+#. $env:PWSH_PLAY/get-function.ps1
+#. $env:PWSH_PLAY/Get-ChildNamespace.ps1
+. $env:PWSH_PLAY/run-gui.ps1
+#. $env:PWSH_PLAY/easyerror.ps1
+#. $env:PWSH_PLAY/bash-env.ps1
 Remove-PSReadLineKeyHandler -Chord Escape
+# 使用 VS Code PowerShell Light+ 语法高亮配色，浅色主题适用
+Set-PSReadLineOption -EditMode "Windows" -ContinuationPrompt '' -Colors  @{
+        Keyword                = $PSStyle.Foreground.FromRGB(0x795E26)  # 棕色
+        String                 = $PSStyle.Foreground.FromRGB(0xA31515)  # 深红
+        Command                = $PSStyle.Foreground.FromRGB(0x001EDD)  # 蓝色
+        Parameter              = $PSStyle.Foreground.FromRGB(0x9A9A9A)  # 灰色
+        Variable               = $PSStyle.Foreground.FromRGB(0x0451A5)  # 深蓝
+        Number                 = $PSStyle.Foreground.FromRGB(0x098658)  # 绿色
+        Member                 = $PSStyle.Foreground.FromRGB(0x567A46)  # 橄榄绿
+        Type                   = $PSStyle.Foreground.FromRGB(0x267F99)  # 青色
+        Comment                = $PSStyle.Foreground.FromRGB(0x5A9D4B)  # 绿色注释
+        Default                = $PSStyle.Foreground.FromRGB(0x000000)
+        ListPredictionSelected = $PSStyle.Background.FromRGB(0x3A3A3A)
+        ListPredictionTooltip  = $PSStyle.Foreground.FromRGB(0x888888)
+        InlinePrediction       = $PSStyle.Foreground.FromRGB(0x888888)
+        ContinuationPrompt     = $PSStyle.Foreground.FromRGB(0xAAAAAA)
+        Emphasis               = $PSStyle.Foreground.FromRGB(0x795E26)
+        Error                     = $PSStyle.Foreground.FromRGB(0xFF0000)  # 红色错误
+        Selection                 = $PSStyle.Background.FromRGB(0xADD8E6)  # 浅蓝选中
+        Operator                  = $PSStyle.Foreground.FromRGB(0x808080)  # 灰色操作符
+    }
+function prompt {
+    $esc = [char]27
+    $pc = 'ubuntu:pwsh'
+    $path = (Get-Location).Path.Replace($HOME, '~')
+    "${pc}:$esc[92m$path$esc[0m`$ "
+}
 
-# 运行辅助函数，有一些gui不想占着shell不放，懒得多开几个shell，管理器来也麻烦，用bash一些机制让他回归到systemd父进程，这样kill shell 就不会kill gui了
-#package manager
-########################################################################
+Set-PSReadLineOption -PromptText '$ '
+
+
+# 加载~/.config/environment.d/*.conf的环境变量
+$generator = '/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator'
+foreach ($line in (& $generator)) {
+    $name, $value = $line.Split('=', 2)
+    [Environment]::SetEnvironmentVariable($name, $value)
+}
+#加载unix 的/bin 和/usr/bin 下命令补全的db
+if(-not (Get-Module -ListAvailable Microsoft.PowerShell.UnixTabCompletion)){Install-PSResource Microsoft.PowerShell.UnixTabCompletion -Scope CurrentUser -AcceptLicense}
+Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {
+    param($key, $arg)
+    Import-Module Microsoft.PowerShell.UnixTabCompletion -Global
+    Set-PSReadLineKeyHandler -Key Tab -Function TabCompleteNext
+    [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext($key, $arg)
+}
+# 模块只为 /usr/bin 等系统目录中的命令注册补全；此处手动补登用户目录下的命令（如 pixi）
+function Register-UnixTabCompletionExtra {
+    param([Parameter(Mandatory)][string[]]$Command)
+    $ecProp = [System.Management.Automation.Runspaces.Runspace].GetProperty('ExecutionContext', [System.Reflection.BindingFlags]'NonPublic,Instance')
+    $ec = $ecProp.GetValue([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace)
+    $napProp = $ec.GetType().GetProperty('NativeArgumentCompleters', [System.Reflection.BindingFlags]'NonPublic,Instance')
+    $table = $napProp.GetValue($ec)
+    if ($null -eq $table) { return }
+    foreach ($cmd in $Command) {
+        $table[$cmd] = [scriptblock]::Create("param(`$wordToComplete,`$commandAst,`$cursorPosition)[Microsoft.PowerShell.UnixTabCompletion.UnixUtilCompletion]::CompleteCommand('$cmd',`$wordToComplete,`$commandAst,`$cursorPosition)")
+    }
+}
+function pixi{  param(
+        [Parameter(ValueFromRemainingArguments)]
+        [string[]]$Args
+    )
+    remove-Item Function:pixi;Register-UnixTabCompletionExtra -Command pixi;pixi @Args}
+function bun{  param(
+        [Parameter(ValueFromRemainingArguments)]
+        [string[]]$Args
+    )
+    remove-Item Function:bun;Register-UnixTabCompletionExtra -Command bun;bun @Args }
+
 
 
 function search-ico { fdfind -a -HI -t f -e desktop . /usr/share/applications ~/.local/share/applications /var/lib/flatpak/exports/share/applications ~/.local/share/flatpak/exports/share/applications 2>$null|Get-Item|sls $args}
 
-# package manager end
-#####################################
-# dotnet env manager
+function search-pkgsource { grep -r @args /etc/apt/sources* }
 
-function get-namespace{
-	[CmdletBinding()]
-	param(
-		[Parameter(Mandatory , Position = 0 , ParameterSetName = 'ByNamespace')]
-		[string]$namespace
-	)
-	 [System.AppDomain]::CurrentDomain.GetAssemblies() |
-      ForEach-Object -Parallel { $_.GetTypes() } |
-      Where-Object { $_.Namespace -eq $namespace } |
-      Select-Object Name|Sort-Object Name
-}
-
-
-######################################################
-
-# 使用 VS Code PowerShell Light+ 语法高亮配色，浅色主题适用
-$PSReadLineOptions = @{
-	EditMode = "Windows"
-	ContinuationPrompt = ' '
-	Colors = @{
-	    Keyword                = $PSStyle.Foreground.FromRGB(0x795E26)  # 棕色
-	    String                 = $PSStyle.Foreground.FromRGB(0xA31515)  # 深红
-	    Command                = $PSStyle.Foreground.FromRGB(0x001EDD)  # 蓝色
-	    Parameter              = $PSStyle.Foreground.FromRGB(0x9A9A9A)  # 灰色
-	    Variable               = $PSStyle.Foreground.FromRGB(0x0451A5)  # 深蓝
-	    Number                 = $PSStyle.Foreground.FromRGB(0x098658)  # 绿色
-	    Member                 = $PSStyle.Foreground.FromRGB(0x567A46)  # 橄榄绿
-	    Type                   = $PSStyle.Foreground.FromRGB(0x267F99)  # 青色
-	    Comment                = $PSStyle.Foreground.FromRGB(0x5A9D4B)  # 绿色注释
-	    Default                = $PSStyle.Foreground.FromRGB(0x000000)
-	    ListPredictionSelected = $PSStyle.Background.FromRGB(0x3A3A3A)
-	    ListPredictionTooltip  = $PSStyle.Foreground.FromRGB(0x888888)
-	    InlinePrediction       = $PSStyle.Foreground.FromRGB(0x888888)
-	    ContinuationPrompt     = $PSStyle.Foreground.FromRGB(0xAAAAAA)
-	    Emphasis               = $PSStyle.Foreground.FromRGB(0x795E26)
-		Error                     = $PSStyle.Foreground.FromRGB(0xFF0000)  # 红色错误
-        Selection                 = $PSStyle.Background.FromRGB(0xADD8E6)  # 浅蓝选中
-        Operator                  = $PSStyle.Foreground.FromRGB(0x808080)  # 灰色操作符
-	}
-}
-Set-PSReadLineOption @PSReadLineOptions
-
-########################################################################################
-#网络
-
-
-# if (!(Get-Process v2rayN -ErrorAction SilentlyContinue) -or (Get-Process mihomo -ErrorAction SilentlyContinue)) {
-#     Get-ChildItem Env: | Where-Object { $_.Name -like "*proxy*" } | Remove-Item
-#     Get-ChildItem Env: | Where-Object { $_.Name -like "*proxy*" }
-# }else{
-# 	$env:http_proxy='http://127.0.0.1:10808'
-# 	$env:https_proxy='http://127.0.0.1:10808'
-# 	$env:all_proxy='socks5://127.0.0.1:10808'
-# 	$env:HTTP_PROXY='http://127.0.0.1:10808'
-# 	$env:HTTPS_PROXY='http://127.0.0.1:10808'
-# 	$env:ALL_PROXY='socks5://127.0.0.1:10808'
-# }
-#
-# # 校园网内网登陆跳转地址查询
-#
-#
-#     $req = [Net.WebRequest]::Create("http://1.1.1.1")
-#     $ar = $req.BeginGetResponse($null, $null);    if ($ar.AsyncWaitHandle.WaitOne(3000)) {
-#         $req.EndGetResponse($ar).ResponseUri.OriginalString
-#     } else {
-#         "超时"
-#         xdg-open "http://1.1.1.1" &
-#     }
-
-
-function Get-CommandParameters {
-    (Get-Command @args).Parameters.Keys
-}
-
-function mem {
-    # 定义监控目标及其匹配模式
-    $targets = @{
-        'chrome'  = 'chrom'
-        'chrome-bwrap' = 'bwrap'
-        'firefox' = 'firefox'
-        'wechat'  = 'wechat'
-        'wine'    = 'wine|wineserver|\.exe'  # 匹配 wine 核心及所有 windows 程序
-        'qemu'    = 'qemu|kvm'
-        'code'    = 'code'
-        'pwsh'    = 'pwsh|bash'
-        'emacs'   = 'emacs'
-        'claude'  = 'claude'
-        'ghostty' = 'ghostty'
-        'micro'   = 'micro'
-    }
-
-    $allProcs = Get-Process | Where-Object Path -ne $null
-
-    $targets.Keys | ForEach-Object {
-        $key = $_
-        $pattern = $targets[$key]
-        $procs = $allProcs | Where-Object {
-            $_.Path -match "\b$pattern\b" -or $_.ProcessName -match $pattern
-        }
-
-        $bytes = ($procs | Measure-Object WS -Sum).Sum
-
-        if ($bytes -gt 0) {
-            [pscustomobject]@{
-                Process = $key
-                RawSize = $bytes
-            }
-        }
-    } | Sort-Object RawSize -Descending | Select-Object Process, @{
-        Name = 'MemoryUsage'
-        Expression = {
-            if ($_.RawSize -ge 1GB) {
-                "{0:N2} GB" -f ($_.RawSize / 1GB)
-            }
-            else {
-                "{0:N2} MB" -f ($_.RawSize / 1MB)
-            }
-        }
-    } | Format-Table -AutoSize
+function get-history {
+        [Parameter(ValueFromRemainingArguments)]
+        [string[]]$Args
+        Get-Content (Get-PSReadLineOption).HistorySavePath | Select-String @args
 }
 
 function win10 {
-    virsh start win10
-	$cmd = 'virt-manager'
-	Run-GUI $cmd
+	run-gui bash -c virt-manager
 }
 
-function Get-SharedLibrary {
-    [CmdletBinding()]
-    param(
-        [Parameter(
-            Mandatory = $true,
-            ValueFromPipeline = $true,
-            ValueFromPipelineByPropertyName = $true,
-            Position = 0,
-            ValueFromRemainingArguments = $true  # 关键：允许空格分隔多个路径
-        )]
-        [string[]]$Path
-    )
-
-    process {
-        # 必须循环，以防 $Path 是作为一个数组传入的
-        foreach ($singlePath in $Path) {
-            # 解析路径（处理通配符和相对路径）
-            $resolvedPaths = Resolve-Path $singlePath -ErrorAction SilentlyContinue
-
-            foreach ($item in $resolvedPaths) {
-                $fullPath = $item.Path
-                if (Test-Path $fullPath -PathType Leaf) {
-
-                    ldd $fullPath 2>$null | ForEach-Object {
-                        # 情况 A: 正常找到库 => lib名称 => 路径
-                        if ($_ -match '^\s+(?<lib>[^ ]+)\s+=>\s+(?<path>[^ ]+)') {
-                            [PSCustomObject]@{
-                                Binary  = Split-Path $fullPath -Leaf
-                                Library = $Matches.lib
-                                LibPath = $Matches.path
-                            }
-                        }
-                        # 情况 B: 库缺失 => lib名称 => not found
-                        elseif ($_ -match '^\s+(?<lib>[^ ]+)\s+=>\s+not found') {
-                            [PSCustomObject]@{
-                                Binary  = Split-Path $fullPath -Leaf
-                                Library = $Matches.lib
-                                LibPath = ""
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-function rm-safe { trash-put $args }
-Set-Alias -Name rm -Value rm-safe -Option ReadOnly -Force
+Function rm { trash-put @args }
 Set-Alias -Name ls -Value Get-ChildItem
 
-function fl {
-    Format-Table -AutoSize -Wrap @args
-}
-
-function exp {
-    xdg-open @args > /dev/null 2>&1
-    $snap = (Get-Process *dolphin*).Id
-    do {
-        $live = (Get-process *dolphin*).Id
-    } while ($snap -bxor $live)
-    Write-Host ""
-}
-
-function Add-DirectoryToPath {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [Alias("FullName")]
-        [string]$path,
-        [string]$variable = "PATH",
-
-        [switch]$clear,
-        [switch]$force,
-        [switch]$prepend,
-        [switch]$whatIf
-    )
-
-    begin {
-        # normalize paths
-        $count = 0
-        $paths = @()
-
-        if (-not $clear.IsPresent) {
-            $environ = Invoke-Expression "`$Env:$variable"
-            if ($psVersionTable.Platform -eq "Unix") {
-                $environ.Split(":") | ForEach-Object {
-                    if ($_.Length -gt 0) {
-                        $count = $count + 1
-                        $paths += $_.ToLowerInvariant()
-                    }
-                }
-            }
-            Write-Verbose "Currently $($count) entries in `$env:$variable"
-        }
-
-        function Array-Contains {
-            param(
-                [string[]]$array,
-                [string]$item
-            )
-
-            $any = $array | Where-Object -FilterScript {
-                $_ -eq $item
-            }
-
-            Write-Output ($null -ne $any)
-        }
-    }
-
-    process {
-        # Using [IO.Directory]::Exists() instead of Test-Path for performance purposes
-        if ([IO.Directory]::Exists($path) -or $force.IsPresent) {
-            $path = $path.Trim()
-
-            $newPath = $path.ToLowerInvariant()
-            if (-not (Array-Contains -Array $paths -Item $newPath)) {
-                if ($whatIf.IsPresent) {
-                    Write-Host $path
-                }
-
-                if ($prepend.IsPresent) { $paths = , $path + $paths }
-                else { $paths += $path }
-
-                Write-Verbose "Adding $($path) to `$env:$variable"
-            }
-        }
-        else {
-            Write-Host "Invalid entry in `$Env:$($variable): ``$path``" -ForegroundColor Yellow
-        }
-    }
-
-    end {
-        # re-create PATH environment variable
-        $separator = [IO.Path]::PathSeparator
-        $joinedPaths = [string]::Join($separator, $paths)
-
-        if ($whatIf.IsPresent) {
-            Write-Output $joinedPaths
-        }
-        else {
-            Invoke-Expression " `$env:$variable = `"$joinedPaths`" "
-        }
-    }
-}
-
-function man {
-    /bin/man @args | fl|grep '-'
-}
-
+# esp dev
 function Invoke-Idf {
-	if((get-item /dev/*USB*).UnixMode -ne 'crw-rw-rw-'){sudo chmod 666 /dev/ttyUSB0}
-    bash -c "source ~/dev/esp-idf/export.sh 1>&/dev/null && idf.py $args"
+	if(get-item /dev/ttyUSB*){if((get-item /dev/ttyUSB*).UnixMode -ne 'crw-rw-rw-'){sudo chmod 666 /dev/ttyUSB*}}
+    if(Test-Path /home/bakamake/.espressif/){. "$HOME/dev/esp-idf/export.ps1" > $null && & "$HOME/dev/esp-idf/tools/idf.py" @args}
+    remove-alias idf.py;remove-alias idf
 }
 set-alias -name idf.py -value Invoke-Idf -Scope Global -Force
 set-alias -name idf -value Invoke-Idf -Scope Global -Force
-
-function Invoke-conda {
-	remove-alias -name conda -Scope Global -Force
-    & "$HOME/.local/share/miniforge3/bin/conda" shell.powershell hook | Out-String | Invoke-Expression
-    conda @args
-}
-set-alias -name conda -value Invoke-conda -Scope Global -Force
-# 用  Get-Content 做cat ，用micro 做code 和nano
-Set-Alias cat Get-Content
-set-alias -name code -value micro
-set-alias -name nano -value micro
-
-npm config set prefix "~/.local/share/npm"
-$env:PATH += ":" + "$HOME/.local/share/npm/bin"
-
-$env:PWSH_PLAY = Join-Path $HOME 'dev/pwsh_play'
-. $env:PWSH_PLAY/get-Speak.ps1
-. $env:PWSH_PLAY/get-function.ps1
-. $env:PWSH_PLAY/Get-ChildNamespace.ps1
-. $env:PWSH_PLAY/bash-env.ps1
-. $env:PWSH_PLAY/manager-deb.ps1
-. $env:PWSH_PLAY/run-gui.ps1
-. $env:PWSH_PLAY/fix-psreadline.ps1
-# 配置代理
-
-# # 安卓
+# # 安卓 dev
 # # sudo apt install default-jdk
 # $env:JAVA_HOME='/usr/lib/jvm/java-21-openjdk-amd64'
 # # android sdk
 # $env:ANDROID_HOME='~/Android/Sdk'
 # $env:ANDROID_SDK_ROOT='~/Android/Sdk'
 # # $env:ANDROID_USER_HOME='~/Android'# ANDROID_EMULATOR_HOME default eq ANDROID_USER_HOME  # ANDROID_AVD_HOME default eq  ANDROID_EMULATOR_HOME/avd/
-#
-# $env:PATH += ":$env:JAVA_HOME/bin"
-# $env:PATH += ":$env:ANDROID_HOME/emulator"
-# $env:PATH += ":$env:ANDROID_USER_HOME/cmdline-tools/bin"
-#
-# pwsh 终端设置
-$Env:POWERSHELL_UPDATECHECK = 'Off'
-$Env:POWERSHELL_TELEMETRY_OPTOUT = 1
 
-# 最后的变量检查和去重
-function set-envpathunique {
-	$paths = (ls env:PATH ).value.split(":")
-	$counts = @{}
-	foreach ($p in $paths) {
-	    $counts[$p] = ($counts[$p] ?? 0) + 1
-	}
+Set-Alias -name vim -value nvim
+Set-Alias -name nano -value nvim
+Set-Alias -name gedit -value nvim
+Set-Alias -name code -value nvim
+Set-Alias -name ag -value ast-grep
 
-	foreach ($entry in $counts.GetEnumerator()) {
-	    if ($entry.Value -gt 1) {
-	        Write-Host "重复: $($entry.Key)"
-	    }
-	}
-	$env:PATH = [system.Linq.Enumerable]::Distinct([System.Linq.Enumerable]::Order([string[]]$env:PATH.split(":"))) -join ':'
-}
-set-envpathunique
-
-Set-Alias -name code -value kate
-Set-Alias -name vim -value micro
-Set-Alias -name nano -value micro
-Set-Alias -name gedit -value micro
-
-
-# /usr/lib/android-sdk/cmdline-tools/19.0/bin/sdkmanager 来自google-android-cmdline-tools-19.0-installer 的 sdkmanager "platform-tools"
-export PATH="/usr/lib/android-sdk/platform-tools:$env:PATH"
+# 测试区
+# function agcode {
+#      $lang = 'python'
+#  
+#      for ($i = 0; $i -lt $args.Count; $i++) {
+#          if ($args[$i] -in @('-l', '--lang', '--language')) {
+#              $lang = $args[$i + 1]
+#              break
+#          }
+#      }
+#  
+#      $records = [System.Collections.Generic.List[object]]::new()
+#      $lines = [System.Collections.Generic.List[string]]::new()
+#  
+#      & ast-grep @args --json=stream | ForEach-Object {
+#          $item = $_ | ConvertFrom-Json
+#  
+#          $codeLines = @($item.text.TrimEnd("`r", "`n") -split '\r\n|\n|\r')
+#          $start = $lines.Count
+#  
+#          foreach ($line in $codeLines) {
+#              $lines.Add($line)
+#          }
+#  
+#          $records.Add([pscustomobject]@{
+#              File   = $item.file
+#              Line   = $item.range.start.line + 1
+#              Column = $item.range.start.column + 1
+#              Start  = $start
+#              Count  = $codeLines.Count
+#          })
+#      }
+#  
+#      if ($records.Count -eq 0) { return }
+#  
+#      $colored = @(
+#          $lines.ToArray() |
+#              bat -l $lang --color always --style plain --paging never --wrap never
+#      )
+#  
+#      if ($colored.Count -ne $lines.Count) {
+#          Write-Warning "bat 输出行数不匹配：$($colored.Count)/$($lines.Count)"
+#          return
+#      }
+#  
+#      foreach ($record in $records) {
+#          [Console]::WriteLine(
+#              "$($record.File):$($record.Line):$($record.Column)"
+#          )
+#  
+#          for ($i = 0; $i -lt $record.Count; $i++) {
+#              [Console]::WriteLine($colored[$record.Start + $i])
+#          }
+#  
+#          [Console]::WriteLine("`e[0m")
+#      }
+#  }
+# function ctagscode {
+#     $records = [System.Collections.Generic.List[object]]::new()
+#     $groups = @{}
+# 
+#     if (-not $args) { $args = @('.') }
+# 
+#     $format = "%N`t%K`t%n`t%F`t%C"
+# 
+#     & ctags -x -R "--_xformat=$format" @args | ForEach-Object {
+#         $parts = $_ -split "`t", 5
+#         if ($parts.Count -ne 5) { return }
+# 
+#         $name, $kind, $number, $file, $code = $parts
+#         $lang = [IO.Path]::GetExtension($file).TrimStart('.')
+#         if (-not $lang) { $lang = 'txt' }
+# 
+#         $index = $records.Count
+#         $records.Add([pscustomobject]@{
+#             Prefix = "$name $kind $number $file "
+#             Code   = $code
+#             Color  = $null
+#         })
+# 
+#         if (-not $groups.ContainsKey($lang)) {
+#             $groups[$lang] = [System.Collections.Generic.List[int]]::new()
+#         }
+# 
+#         $groups[$lang].Add($index)
+#     }
+# 
+#     foreach ($lang in $groups.Keys) {
+#         $indices = $groups[$lang]
+# 
+#         $codes = foreach ($i in $indices) {
+#             $records[$i].Code
+#         }
+# 
+#         $colored = @(
+#             $codes | bat -l $lang --color always --style plain --paging never --wrap never
+#         )
+# 
+#         if ($colored.Count -ne $indices.Count) {
+#             Write-Warning "bat 输出行数不匹配：$lang"
+#             continue
+#         }
+# 
+#         for ($i = 0; $i -lt $indices.Count; $i++) {
+#             $records[$indices[$i]].Color = $colored[$i]
+#         }
+#     }
+# 
+#     foreach ($record in $records) {
+#         if ($null -ne $record.Color) {
+#             [Console]::WriteLine("$($record.Prefix)$($record.Color)`e[0m")
+#         }
+#         else {
+#             [Console]::WriteLine("$($record.Prefix)$($record.Code)")
+#         }
+#     }
+# }
+# 
+# 
+# function nvim_push {
+#     param([Parameter(Mandatory, Position = 0)][string]$Target)
+#     $localNvim = '/tmp/nvim-linux-arm64.appimage';Invoke-WebRequest 'https://github.com/neovim/neovim/releases/download/nightly/nvim-linux-arm64.appimage' -OutFile $localNvim
+#     ssh $Target 'mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/bin"'
+#     scp -rp "$HOME/.config/nvim" "${Target}:~/.config/"
+#     scp -rp "$HOME/.local/share/nvim" "${Target}:~/.local/share/"
+#     scp -p $localNvim "${Target}:~/.local/bin/nvim"
+#     ssh $Target 'chmod +x "$HOME/.local/bin/nvim"'
+# }
+# 

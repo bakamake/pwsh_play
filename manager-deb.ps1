@@ -174,7 +174,6 @@ function dpkg {
 
 
 
-
 # showrecommend
 # (apt show kubuntu-desktop|grep ^Recommends:).Replace("Recommends:","").Trim().Split(", ")
 # showdepend
