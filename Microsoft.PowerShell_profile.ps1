@@ -33,7 +33,6 @@ function prompt {
 
 Set-PSReadLineOption -PromptText '$ '
 
-
 #加载unix 的/bin 和/usr/bin 下命令补全的db
 if(-not (Get-Module -ListAvailable Microsoft.PowerShell.UnixTabCompletion)){Install-PSResource Microsoft.PowerShell.UnixTabCompletion -Scope CurrentUser -AcceptLicense}
 Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {
@@ -65,46 +64,8 @@ function bun{  param(
     )
     remove-Item Function:bun;Register-UnixTabCompletionExtra -Command bun;bun @Args }
 
-
-
+#一些freedesktop规范的桌面shell信息查询操作
 function search-ico { fdfind -a -HI -t f -e desktop . /usr/share/applications ~/.local/share/applications /var/lib/flatpak/exports/share/applications ~/.local/share/flatpak/exports/share/applications 2>$null|Get-Item|sls $args}
-
-function search-pkgsource { grep -r @args /etc/apt/sources* }
-
-function get-history {
-        [Parameter(ValueFromRemainingArguments)]
-        [string[]]$Args
-        Get-Content (Get-PSReadLineOption).HistorySavePath | Select-String @args
-}
-
-function win10 {
-	run-gui bash -c virt-manager
-}
-
-Function rm { trash-put @args }
-Set-Alias -Name ls -Value Get-ChildItem
-
-# esp dev
-function Invoke-Idf {
-	if(get-item /dev/ttyUSB*){if((get-item /dev/ttyUSB*).UnixMode -ne 'crw-rw-rw-'){sudo chmod 666 /dev/ttyUSB*}}
-    if(Test-Path /home/bakamake/.espressif/){. "$HOME/dev/esp-idf/export.ps1" > $null && & "$HOME/dev/esp-idf/tools/idf.py" @args}
-    remove-alias idf.py;remove-alias idf
-}
-set-alias -name idf.py -value Invoke-Idf -Scope Global -Force
-set-alias -name idf -value Invoke-Idf -Scope Global -Force
-# # 安卓 dev
-# # sudo apt install default-jdk
-# $env:JAVA_HOME='/usr/lib/jvm/java-21-openjdk-amd64'
-# # android sdk
-# $env:ANDROID_HOME='~/Android/Sdk'
-# $env:ANDROID_SDK_ROOT='~/Android/Sdk'
-# # $env:ANDROID_USER_HOME='~/Android'# ANDROID_EMULATOR_HOME default eq ANDROID_USER_HOME  # ANDROID_AVD_HOME default eq  ANDROID_EMULATOR_HOME/avd/
-
-Set-Alias -name vim -value nvim
-Set-Alias -name nano -value nvim
-Set-Alias -name gedit -value nvim
-Set-Alias -name code -value nvim
-Set-Alias -name ag -value ast-grep
 
 # 测试区
 # function agcode {
